@@ -19,13 +19,14 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.request
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"
 
 _SECRET = re.compile(
     r"(?i)(bearer\s+|token\s*[=:]\s*|password\s*[=:]\s*|secret\s*[=:]\s*|api[_-]?key\s*[=:]\s*)[^\s,;]+"
@@ -618,34 +619,71 @@ def build_launch_plan(parent_pane, target_harness, handoff_id, handoff_file, *, 
     }
 
 
-def compact_prompt(handoff_id, *, confirm=False):
+MAX_SUCCESSOR_NOTE_BYTES = 600
+"""Longest `--successor-note`: it is typed into the pane as part of the successor's first prompt."""
+
+
+def validate_successor_note(note):
+    """Return `note` unchanged if it may be appended to the successor's first prompt, else raise ValueError.
+
+    The prompt is typed into a pane as one line, so the note must be one line of printable text.
+    """
+    if not isinstance(note, str) or not note.strip():
+        raise ValueError("--successor-note must not be empty")
+    size = len(note.encode("utf-8"))
+    if size > MAX_SUCCESSOR_NOTE_BYTES:
+        raise ValueError(f"--successor-note is {size} UTF-8 bytes; the limit is {MAX_SUCCESSOR_NOTE_BYTES}")
+    if any(unicodedata.category(char) == "Cc" for char in note):
+        raise ValueError("--successor-note must be a single line with no control characters "
+                         "(no newline, tab or escape)")
+    return note
+
+
+def keep_source_sentence(source_pane=None):
+    """What the successor is told when takeover runs with --keep-source: the source pane stays open."""
+    where = f" ({source_pane})" if source_pane else ""
+    return f"The pane you replaced{where} stays open; do not close it yourself."
+
+
+def _with_note(text, note):
+    return text if note is None else f"{text} {validate_successor_note(note)}"
+
+
+def compact_prompt(handoff_id, *, confirm=False, keep_source=False, source_pane=None, note=None):
     """The same instruction with no absolute path in it, for when the typed command would not fit.
 
     It points at ``HERDR_HANDOFF_FILE``, which the launched command already exports, so it stays short
-    however deep the handoff root sits.
+    however deep the handoff root sits.  With ``keep_source`` the closing sentence says the source pane
+    stays open instead; a ``note`` is appended after one space.
     """
     text = (f"Resume HerdR handoff {handoff_id}. Read the handoff document named by the HERDR_HANDOFF_FILE "
             "environment variable in full, then continue from its Resume point. Its Constraints section is "
             "binding.")
-    if confirm:
+    if keep_source:
+        text += " " + keep_source_sentence(source_pane)
+    elif confirm:
         text += (" Once herdr observes this pane running you, its takeover closes the pane you replaced, unless the "
                  f"close is refused; if takeover gave up, `herdr-handoff confirm {handoff_id}` closes it; safe to "
                  "repeat.")
-    return text
+    return _with_note(text, note)
 
 
-def takeover_prompt(handoff_id, document, *, root=None):
+def takeover_prompt(handoff_id, document, *, root=None, keep_source=False, source_pane=None, note=None):
     """One-line prompt for a takeover: read the document, then `confirm`, which closes the source if takeover gave up.
 
     With no ``root`` the confirm command carries no path at all, which is what the launched pane is
     told to run: every byte of a typed command counts against what herdr can deliver, and the pane can
     rebuild the root from the ``HERDR_HANDOFF_FILE`` it is exported (see `_handoff_root`).
+    With ``keep_source`` the pane is told the source stays open and not to close it, and is not told that
+    anything closes it; a ``note`` is appended after one space.
     """
+    if keep_source:
+        return _with_note(f"{short_prompt(handoff_id, document)} {keep_source_sentence(source_pane)}", note)
     command = (f"herdr-handoff --root {shlex.quote(str(root))} confirm {handoff_id}" if root
                else f"herdr-handoff confirm {handoff_id}")
-    return (f"{short_prompt(handoff_id, document)} Once herdr observes this pane running you, its takeover closes "
-            f"the pane you replaced, unless the close is refused; if takeover gave up, `{command}` closes it; "
-            "safe to repeat.")
+    return _with_note(f"{short_prompt(handoff_id, document)} Once herdr observes this pane running you, its "
+                      f"takeover closes the pane you replaced, unless the close is refused; if takeover gave up, "
+                      f"`{command}` closes it; safe to repeat.", note)
 
 
 TAKEOVER_PHASES = frozenset({"launching", "launched", "confirmed", "source_closed", "unconfirmed",
@@ -1227,7 +1265,7 @@ class HandoffStore:
         with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310
             return json.loads(response.read())
 
-    def write_document(self, package):
+    def write_document(self, package, *, keep_source=False, source_pane=None):
         """Write the self-sufficient markdown form next to the outbox and return its absolute path."""
         handoff_id = package.get("handoff_id", "")
         self._path(handoff_id)  # id validation
@@ -1235,18 +1273,23 @@ class HandoffStore:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{handoff_id}.md"
         temp = path.with_suffix(".md.tmp")
-        temp.write_text(render_handoff_markdown(package) + self._confirm_section(handoff_id), encoding="utf-8")
+        temp.write_text(render_handoff_markdown(package)
+                       + self._confirm_section(handoff_id, keep_source=keep_source, source_pane=source_pane), encoding="utf-8")
         temp.chmod(0o600)
         temp.replace(path)
         return path
 
-    def _confirm_section(self, handoff_id):
+    def _confirm_section(self, handoff_id, *, keep_source=False, source_pane=None):
         """How the successor releases the pane it replaced, spelled out with this root.
 
         The typed prompt stays short (the successor derives its root from the exported
         ``HERDR_HANDOFF_FILE``), so the full command - the one that works from any shell, in any cwd -
         belongs here, in the document the successor has to read anyway.
         """
+        if keep_source:
+            return ("\n## Confirming this handoff\n\n"
+                    "herdr observes this pane itself and records you as running.  "
+                    + keep_source_sentence(source_pane) + "\n")
         return ("\n## Confirming this handoff\n\n"
                 "herdr observes this pane itself and closes the pane this handoff replaced once it sees you "
                 "running.  Run the command below once you have the Resume point: it records the confirmation "
