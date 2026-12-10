@@ -633,7 +633,9 @@ def validate_successor_note(note):
     size = len(note.encode("utf-8"))
     if size > MAX_SUCCESSOR_NOTE_BYTES:
         raise ValueError(f"--successor-note is {size} UTF-8 bytes; the limit is {MAX_SUCCESSOR_NOTE_BYTES}")
-    if any(unicodedata.category(char) == "Cc" for char in note):
+    # Cc: C0/C1 controls (newline, tab, escape); Cf: invisible format characters (bidi overrides, zero-width);
+    # Zl/Zp: Unicode line and paragraph separators; Cs/Co/Cn: surrogates, private use, unassigned.
+    if any(unicodedata.category(char) in {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"} for char in note):
         raise ValueError("--successor-note must be a single line with no control characters "
                          "(no newline, tab or escape)")
     return note

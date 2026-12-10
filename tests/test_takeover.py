@@ -693,6 +693,8 @@ def test_the_launch_plan_keeps_the_note_when_it_falls_back_to_the_compact_prompt
     ("", "must not be empty"), ("   ", "must not be empty"),
     ("a" * 601, "601 UTF-8 bytes"), ("é" * 301, "602 UTF-8 bytes"),
     ("two\nlines", "single line"), ("tab\there", "single line"), ("esc\x1b[0m", "single line"),
+    ("sep\u2028line", "single line"), ("para\u2029line", "single line"), ("bidi\u202eflip", "single line"),
+    ("zero\u200bwidth", "single line"),
 ])
 def test_the_successor_note_is_validated(note, message):
     with pytest.raises(ValueError, match=message):
