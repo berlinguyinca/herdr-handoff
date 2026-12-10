@@ -145,3 +145,16 @@ def test_every_bare_path_cited_by_the_ci_files_exists_in_this_repository():
     ):
         for cited in sorted(set(_CITED_PATH.findall(_text(source)))):
             assert (ROOT / cited).is_file(), f"{source.name} cites {cited}, which is not in this repository"
+
+
+def test_every_workflow_is_pinned_to_a_linux_cluster():
+    # An unlabelled workflow is taken by any agent, including the darwin local agent, which has no
+    # /etc/woodpecker-git-credentials and fails at checkout.  Text check (no pyyaml): a top-level `labels:` block
+    # whose `cluster:` value is hive or hive-heavy.
+    workflows = sorted((ROOT / ".woodpecker").glob("*.yml"))
+    assert workflows, "no workflows found"
+    for workflow in workflows:
+        text = _text(workflow)
+        assert re.search(r"^labels:\n(?:[ \t]+#.*\n)*[ \t]+cluster:[ \t]*(hive|hive-heavy)[ \t]*(?:#.*)?$", text, re.M), (
+            f"{workflow.name} has no top-level `labels: cluster: hive` pin"
+        )
