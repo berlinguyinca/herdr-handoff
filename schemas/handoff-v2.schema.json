@@ -75,6 +75,7 @@
         "evidence": {"type": "object"},
         "dirty_allowed": {"type": "boolean"},
         "unpushed_commits": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "typed_command": {"type": "string", "minLength": 1},
         "close_options": {
           "type": "object",
           "additionalProperties": false,

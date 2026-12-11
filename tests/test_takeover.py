@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -16,9 +17,9 @@ from pathlib import Path
 import pytest
 
 from conftest import pushed_repo, wait_for_json
-from herdr_handoff import (TAKEOVER_PHASES, HandoffStore, build_handoff, build_launch_plan, compact_prompt,
+from herdr_handoff import (TAKEOVER_PHASES, MAX_TYPED_COMMAND, HandoffStore, build_handoff, build_launch_plan, compact_prompt,
                            decide_takeover_close, short_prompt, takeover_prompt, validate_envelope,
-                           validate_takeover,
+                           validate_successor_note, validate_takeover,
                            _handoff_root)
 
 ID = "handoff_" + "a" * 32
@@ -630,3 +631,144 @@ def test_a_takeover_rerun_without_keep_source_overwrites_the_recorded_option(liv
     second = run_cli(takeover_args(root, package["handoff_id"], source, tmp_path), env=run_env)
     assert second.returncode == 0, second.stdout + second.stderr
     assert source_state(root, package["handoff_id"])["takeover"]["close_options"]["keep_source"] is False
+
+
+KEEP_SENTENCE = "The pane you replaced (w1:p1) stays open; do not close it yourself."
+CLOSES_SENTENCE = "its takeover closes the pane you replaced"
+
+
+def test_keep_source_prompts_say_the_source_stays_open_and_never_that_confirm_closes_it(tmp_path):
+    document = tmp_path / "documents" / f"{ID}.md"
+    for prompt in (takeover_prompt(ID, document, keep_source=True, source_pane="w1:p1"),
+                   takeover_prompt(ID, document, root=tmp_path / "h", keep_source=True, source_pane="w1:p1"),
+                   compact_prompt(ID, confirm=True, keep_source=True, source_pane="w1:p1")):
+        assert prompt.endswith(" " + KEEP_SENTENCE)
+        assert CLOSES_SENTENCE not in prompt and "herdr-handoff" not in prompt and "confirm" not in prompt
+        assert "\n" not in prompt
+
+
+def test_keep_source_document_says_the_source_stays_open(tmp_path):
+    store = HandoffStore(tmp_path / "handoffs")
+    package = build_handoff(goal="Goal", remaining=["r"])
+    package["handoff_id"] = ID
+    text = store.write_document(package, keep_source=True, source_pane="w1:p1").read_text()
+    assert KEEP_SENTENCE in text and "closes the replaced pane" not in text
+
+
+def test_prompts_without_keep_source_are_unchanged(tmp_path):
+    document = tmp_path / "documents" / f"{ID}.md"
+    closes = ("Once herdr observes this pane running you, its takeover closes the pane you replaced, unless the "
+              "close is refused; if takeover gave up, `herdr-handoff confirm %s` closes it; safe to repeat." % ID)
+    assert takeover_prompt(ID, document) == f"{short_prompt(ID, document)} {closes}"
+    assert compact_prompt(ID, confirm=True).endswith(" " + closes)
+    assert compact_prompt(ID) == compact_prompt(ID, confirm=False)
+    assert "closes" not in compact_prompt(ID)
+
+
+def test_the_successor_note_is_appended_after_one_space_in_full_and_compact_prompts(tmp_path):
+    document = tmp_path / "documents" / f"{ID}.md"
+    note = "Ask me with `herdr pane send-text w1:p1 ...`; é ok."
+    assert takeover_prompt(ID, document, note=note).endswith("safe to repeat. " + note)
+    assert compact_prompt(ID, confirm=True, note=note).endswith("safe to repeat. " + note)
+    assert takeover_prompt(ID, document, keep_source=True, source_pane="w1:p1", note=note).endswith(
+        KEEP_SENTENCE + " " + note)
+    assert compact_prompt(ID, confirm=True, keep_source=True, source_pane="w1:p1", note=note).endswith(
+        KEEP_SENTENCE + " " + note)
+
+
+def test_the_launch_plan_keeps_the_note_when_it_falls_back_to_the_compact_prompt():
+    deep = "/" + "/".join(["verylongdirectorysegment"] * 12) + "/handoffs"
+    note = "Reach the source with herdr pane send-text w1:p1."
+    document, handoff_file = f"{deep}/documents/{ID}.md", f"{deep}/outbox/{ID}.json"
+    plan = build_launch_plan("w1:p1", "pi", ID, handoff_file,
+                             prompt=takeover_prompt(ID, document, keep_source=True, source_pane="w1:p1", note=note),
+                             fallback_prompt=compact_prompt(ID, confirm=True, keep_source=True,
+                                                            source_pane="w1:p1", note=note))
+    assert len(plan["full_command"]) > MAX_TYPED_COMMAND >= len(plan["run_command"])
+    typed = shlex.split(plan["run_command"])[-1]
+    assert "HERDR_HANDOFF_FILE" in typed and typed.endswith(KEEP_SENTENCE + " " + note)
+
+
+@pytest.mark.parametrize("note, message", [
+    ("", "must not be empty"), ("   ", "must not be empty"),
+    ("a" * 601, "601 UTF-8 bytes"), ("é" * 301, "602 UTF-8 bytes"),
+    ("two\nlines", "single line"), ("tab\there", "single line"), ("esc\x1b[0m", "single line"),
+    ("sep\u2028line", "single line"), ("para\u2029line", "single line"), ("bidi\u202eflip", "single line"),
+    ("zero\u200bwidth", "single line"),
+])
+def test_the_successor_note_is_validated(note, message):
+    with pytest.raises(ValueError, match=message):
+        validate_successor_note(note)
+    with pytest.raises(ValueError, match=message):
+        takeover_prompt(ID, "/d.md", note=note)
+    with pytest.raises(ValueError, match=message):
+        compact_prompt(ID, note=note)
+
+
+def test_a_note_of_exactly_600_bytes_is_accepted():
+    assert validate_successor_note("a" * 600) == "a" * 600
+    assert validate_successor_note("é" * 300) == "é" * 300
+
+
+def test_takeover_cli_rejects_a_bad_successor_note_with_a_clear_message(tmp_path):
+    cli = Path(__file__).resolve().parents[1] / "src" / "herdr_handoff_cli.py"
+    for note, message in (("a" * 601, "limit is 600"), ("x\ny", "single line"), ("", "must not be empty")):
+        done = subprocess.run([sys.executable, str(cli), "--root", str(tmp_path / "h"), "takeover", ID,
+                               "--successor-note", note], capture_output=True, text=True)
+        assert done.returncode != 0 and message in done.stderr and "Traceback" not in done.stderr
+
+
+@pytest.mark.integration
+def test_a_rerun_with_other_flags_confirms_against_the_command_that_was_typed(herdr_server, tmp_path):
+    # The first run types a command with the keep-source sentence and a note; the rerun passes neither. The
+    # rerun must not rebuild a different command and then take the echo of the typed one for the successor.
+    env, herdr = herdr_server["env"], herdr_server["herdr"]
+    full = {**os.environ, **env}
+    ws = json.loads(subprocess.run([herdr, "workspace", "create", "--cwd", str(tmp_path)], env=full,
+                                   capture_output=True, text=True).stdout)
+    source = ws["result"]["root_pane"]["pane_id"]
+    root = tmp_path / "root"
+    package = create(root, env=env)
+    hid, run_env = package["handoff_id"], {**env, "HERDR_PANE_ID": source}
+    note = "Reach me via herdr pane send-text w1:p1"
+    base = ["--root", str(root), "takeover", hid, "--parent-pane", source, "--cwd", str(tmp_path),
+            "--confirm-timeout", "3"]
+    first = run_cli([*base, "--keep-source", "--successor-note", note], env=run_env)
+    assert json.loads(first.stdout)["status"] == "launch_unconfirmed", first.stdout + first.stderr
+    typed = source_state(root, hid)["takeover"]["typed_command"]
+    assert note in typed and hid in typed and "stays open" in typed
+    second = run_cli(base, env=run_env)
+    out = json.loads(second.stdout)
+    assert out["status"] == "launch_unconfirmed", second.stdout + second.stderr
+    assert not out["evidence"].get("matched_line"), out["evidence"]    # the echo is not proof
+    assert source_state(root, hid)["takeover"]["typed_command"] == typed
+
+
+def test_the_typed_command_limit_is_counted_in_utf8_bytes_not_characters():
+    # 'é' is 2 bytes: a note well under the limit in characters can put the command over it in bytes.
+    from herdr_handoff import typed_bytes
+    note = "é" * 240                                   # 480 bytes: a valid note, 240 characters
+    document, handoff_file = f"/h/documents/{ID}.md", f"/h/outbox/{ID}.json"
+    full = takeover_prompt(ID, document, keep_source=True, source_pane="w1:p1", note=note)
+    plan = build_launch_plan("w1:p1", "pi", ID, handoff_file, prompt=full,
+                             fallback_prompt=compact_prompt(ID, confirm=True, keep_source=True,
+                                                            source_pane="w1:p1", note=note))
+    assert len(plan["full_command"]) <= MAX_TYPED_COMMAND < typed_bytes(plan["full_command"])
+    assert plan["run_command"] != plan["full_command"]          # counted in bytes, so it fell back to compact
+
+
+@pytest.mark.integration
+def test_takeover_refuses_a_note_whose_command_is_over_the_limit_only_in_bytes(herdr_server, tmp_path):
+    env, herdr = herdr_server["env"], herdr_server["herdr"]
+    full = {**os.environ, **env}
+    ws = json.loads(subprocess.run([herdr, "workspace", "create", "--cwd", str(tmp_path)], env=full,
+                                   capture_output=True, text=True).stdout)
+    source = ws["result"]["root_pane"]["pane_id"]
+    root = tmp_path / "root"
+    package = create(root, env=env)
+    note = "界" * 200                                  # 600 bytes, 200 characters: valid on its own
+    done = run_cli(["--root", str(root), "takeover", package["handoff_id"], "--parent-pane", source,
+                    "--cwd", str(tmp_path), "--confirm-timeout", "3", "--keep-source", "--successor-note", note],
+                   env={**env, "HERDR_PANE_ID": source})
+    assert done.returncode != 0 and "shorten the note" in done.stderr, done.stdout + done.stderr
+    assert "child_pane" not in (source_state(root, package["handoff_id"]).get("takeover") or {})

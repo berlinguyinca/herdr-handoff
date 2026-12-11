@@ -109,8 +109,17 @@ It needs a running herdr server and exits 1 without it. Nothing runs it on a sch
 herdr-handoff takeover HANDOFF_ID [--parent-pane PANE] [--cwd DIR] \
   [--confirm-timeout 25] [--keep-source] [--direction down|right] [--source-cwd DIR] \
   [--allow-dirty-source] [--allow-running-subagents] \
-  [--source-exit-text TEXT] [--source-exit-key KEY ...] [--source-exit-timeout 30]
+  [--source-exit-text TEXT] [--source-exit-key KEY ...] [--source-exit-timeout 30] \
+  [--successor-note TEXT]
 ```
+
+With `--keep-source` the successor's first prompt no longer says takeover or `confirm` closes the pane it replaced; it
+says `The pane you replaced (<source pane id>) stays open; do not close it yourself.` (the same sentence is in the
+document's confirm section). `--successor-note TEXT` appends TEXT, verbatim and after one space, to that first prompt,
+in the full and in the compact form alike: use it to tell the successor how to reach the source pane that
+`--keep-source` leaves open. TEXT must be one line of at most 600 UTF-8 bytes with no control characters. The whole
+typed command still has to fit `MAX_TYPED_COMMAND` (900 bytes) in its compact form; if the note makes it longer,
+`takeover` exits before launching anything and asks for a shorter note.
 
 `takeover` is `launch` for a session that is being replaced rather than copied:
 the successor starts in a split inside the *source pane's own tab*, and once

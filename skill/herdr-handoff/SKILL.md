@@ -88,6 +88,10 @@ terminal than the takeover recorded, or if the successor is gone; the reason is 
 `--apply` it closes them under the same checks, and `--include-unrecorded` adds records from before close options
 were stored.
 
+With `--keep-source` the successor's first prompt says `The pane you replaced (<id>) stays open; do not close it
+yourself.`; add `--successor-note TEXT` (one line, at most 600 UTF-8 bytes, no control characters) to append how to
+reach that pane, appended verbatim to the first prompt.
+
 Pass `--keep-source` when the user wants both sessions side by side ("open a
 Claude in parallel", "don't close this one"). It is the only form that leaves
 the source pane running on success; a refusal leaves it running too, and a
