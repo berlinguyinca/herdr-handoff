@@ -599,11 +599,11 @@ def build_launch_plan(parent_pane, target_harness, handoff_id, handoff_file, *, 
     env = f"HERDR_HANDOFF_ID={shlex.quote(handoff_id)} HERDR_HANDOFF_FILE={shlex.quote(handoff_file)}"
     full_command = f"env {env} {quoted}"
     run_command, shortening = full_command, None
-    if prompt is not None and fallback_prompt and len(full_command) > MAX_TYPED_COMMAND:
+    if prompt is not None and fallback_prompt and typed_bytes(full_command) > MAX_TYPED_COMMAND:
         shorter, _ = harness_argv(target_harness, model_hint=model_hint, prompt=fallback_prompt,
                                   binary=harness_binary)
         run_command = f"env {env} {' '.join(shlex.quote(value) for value in shorter)}"
-        shortening = (f"the typed prompt was shortened ({len(full_command)} > {MAX_TYPED_COMMAND} bytes): herdr "
+        shortening = (f"the typed prompt was shortened ({typed_bytes(full_command)} > {MAX_TYPED_COMMAND} bytes): herdr "
                       "types a longer command into a pane without the shell ever running it, so the full prompt "
                       "stays in the handoff document and in full_command")
     return {
@@ -693,6 +693,11 @@ TAKEOVER_PHASES = frozenset({"launching", "launched", "confirmed", "source_close
 """Durable phases of a takeover, in causal order: launch, confirm, then close the source pane."""
 
 MAX_TYPED_COMMAND = 900
+
+
+def typed_bytes(command):
+    """The size herdr's limit is about: UTF-8 bytes, not characters (a non-ASCII note is up to 3x longer in bytes)."""
+    return len(command.encode("utf-8"))
 """Longest command `herdr pane run` delivers reliably.
 
 Measured against a real herdr server: a 1022-byte command typed into a pane ran, while a 1072-byte one

@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from herdr_handoff import (DIRECTIONS, MAX_SUCCESSOR_NOTE_BYTES, MAX_TYPED_COMMAND, HandoffStore, TakeoverInProgress, __version__, pane_label,
+                            typed_bytes,
                             build_handoff, build_launch_plan, build_memory_context, compact_prompt,
                             decide_takeover_close, live_pane_refusal, resolve_memory_refs, resume_prompt, running_subagents,
                             shared_store_root, short_prompt, source_worktree_state, takeover_prompt,
@@ -661,8 +662,8 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
                              fallback_prompt=compact_prompt(handoff_id, confirm=True, keep_source=keep_source,
                                                             source_pane=source_pane, note=successor_note),
                              harness_binary=_harness_binary(harness), direction=direction)
-    if successor_note is not None and len(plan["run_command"]) > MAX_TYPED_COMMAND:
-        raise SystemExit(f"--successor-note leaves the typed command at {len(plan['run_command'])} bytes even in "
+    if successor_note is not None and typed_bytes(plan["run_command"]) > MAX_TYPED_COMMAND:
+        raise SystemExit(f"--successor-note leaves the typed command at {typed_bytes(plan['run_command'])} bytes even in "
                          f"its shortest form, over the {MAX_TYPED_COMMAND} herdr can deliver; shorten the note")
     label = pane_label(cwd, (package.get("context") or {}).get("goal"), handoff_id)
     # how this run means to close the source, kept so a later `confirm` can finish the close it was too late for

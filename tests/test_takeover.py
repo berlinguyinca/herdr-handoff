@@ -742,3 +742,33 @@ def test_a_rerun_with_other_flags_confirms_against_the_command_that_was_typed(he
     assert out["status"] == "launch_unconfirmed", second.stdout + second.stderr
     assert not out["evidence"].get("matched_line"), out["evidence"]    # the echo is not proof
     assert source_state(root, hid)["takeover"]["typed_command"] == typed
+
+
+def test_the_typed_command_limit_is_counted_in_utf8_bytes_not_characters():
+    # 'é' is 2 bytes: a note well under the limit in characters can put the command over it in bytes.
+    from herdr_handoff import typed_bytes
+    note = "é" * 240                                   # 480 bytes: a valid note, 240 characters
+    document, handoff_file = f"/h/documents/{ID}.md", f"/h/outbox/{ID}.json"
+    full = takeover_prompt(ID, document, keep_source=True, source_pane="w1:p1", note=note)
+    plan = build_launch_plan("w1:p1", "pi", ID, handoff_file, prompt=full,
+                             fallback_prompt=compact_prompt(ID, confirm=True, keep_source=True,
+                                                            source_pane="w1:p1", note=note))
+    assert len(plan["full_command"]) <= MAX_TYPED_COMMAND < typed_bytes(plan["full_command"])
+    assert plan["run_command"] != plan["full_command"]          # counted in bytes, so it fell back to compact
+
+
+@pytest.mark.integration
+def test_takeover_refuses_a_note_whose_command_is_over_the_limit_only_in_bytes(herdr_server, tmp_path):
+    env, herdr = herdr_server["env"], herdr_server["herdr"]
+    full = {**os.environ, **env}
+    ws = json.loads(subprocess.run([herdr, "workspace", "create", "--cwd", str(tmp_path)], env=full,
+                                   capture_output=True, text=True).stdout)
+    source = ws["result"]["root_pane"]["pane_id"]
+    root = tmp_path / "root"
+    package = create(root, env=env)
+    note = "界" * 200                                  # 600 bytes, 200 characters: valid on its own
+    done = run_cli(["--root", str(root), "takeover", package["handoff_id"], "--parent-pane", source,
+                    "--cwd", str(tmp_path), "--confirm-timeout", "3", "--keep-source", "--successor-note", note],
+                   env={**env, "HERDR_PANE_ID": source})
+    assert done.returncode != 0 and "shorten the note" in done.stderr, done.stdout + done.stderr
+    assert "child_pane" not in (source_state(root, package["handoff_id"]).get("takeover") or {})
