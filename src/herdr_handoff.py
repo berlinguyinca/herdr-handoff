@@ -716,7 +716,7 @@ def _handoff_root(handoff_file):
 
 _TAKEOVER_KEYS = frozenset({"version", "phase", "source_pane", "child_pane", "tab_id", "placement", "confirmed_at",
                             "source_closed_at", "reason", "evidence", "direction", "dirty_allowed",
-                            "unpushed_commits", "close_options"})
+                            "unpushed_commits", "close_options", "typed_command"})
 _CLOSE_OPTION_KEYS = frozenset({"keep_source", "allow_dirty", "source_cwd", "source_exit_text",
                                 "source_exit_keys", "source_exit_timeout", "source_terminal_id"})
 _TAKEOVER_PANES = ("source_pane", "child_pane", "tab_id")
@@ -788,6 +788,9 @@ def validate_takeover(block):
         raise ValueError("takeover unpushed_commits must be a list of commit ids")
     if block.get("close_options") is not None:
         _validate_close_options(block["close_options"])
+    typed = block.get("typed_command")
+    if typed is not None and (not isinstance(typed, str) or not typed or "\n" in typed):
+        raise ValueError("takeover typed_command must be a one-line string")
     return block
 
 

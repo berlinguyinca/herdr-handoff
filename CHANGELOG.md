@@ -12,6 +12,9 @@
   compact form). One line, at most 600 UTF-8 bytes, no control characters, otherwise the command exits with a message.
   The note counts toward the typed-command limit: if even the compact prompt does not fit, `takeover` exits before
   launching anything.
+- The takeover record keeps the command typed into the successor pane (`takeover.typed_command`). A rerun confirms
+  against it, so a rerun with other flags (no `--keep-source`, no note) never takes the echo of the first command
+  for the successor speaking.
 
 ## 0.6.0 - 2026-11-21
 

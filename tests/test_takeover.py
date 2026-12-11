@@ -716,3 +716,29 @@ def test_takeover_cli_rejects_a_bad_successor_note_with_a_clear_message(tmp_path
         done = subprocess.run([sys.executable, str(cli), "--root", str(tmp_path / "h"), "takeover", ID,
                                "--successor-note", note], capture_output=True, text=True)
         assert done.returncode != 0 and message in done.stderr and "Traceback" not in done.stderr
+
+
+@pytest.mark.integration
+def test_a_rerun_with_other_flags_confirms_against_the_command_that_was_typed(herdr_server, tmp_path):
+    # The first run types a command with the keep-source sentence and a note; the rerun passes neither. The
+    # rerun must not rebuild a different command and then take the echo of the typed one for the successor.
+    env, herdr = herdr_server["env"], herdr_server["herdr"]
+    full = {**os.environ, **env}
+    ws = json.loads(subprocess.run([herdr, "workspace", "create", "--cwd", str(tmp_path)], env=full,
+                                   capture_output=True, text=True).stdout)
+    source = ws["result"]["root_pane"]["pane_id"]
+    root = tmp_path / "root"
+    package = create(root, env=env)
+    hid, run_env = package["handoff_id"], {**env, "HERDR_PANE_ID": source}
+    note = "Reach me via herdr pane send-text w1:p1"
+    base = ["--root", str(root), "takeover", hid, "--parent-pane", source, "--cwd", str(tmp_path),
+            "--confirm-timeout", "3"]
+    first = run_cli([*base, "--keep-source", "--successor-note", note], env=run_env)
+    assert json.loads(first.stdout)["status"] == "launch_unconfirmed", first.stdout + first.stderr
+    typed = source_state(root, hid)["takeover"]["typed_command"]
+    assert note in typed and hid in typed and "stays open" in typed
+    second = run_cli(base, env=run_env)
+    out = json.loads(second.stdout)
+    assert out["status"] == "launch_unconfirmed", second.stdout + second.stderr
+    assert not out["evidence"].get("matched_line"), out["evidence"]    # the echo is not proof
+    assert source_state(root, hid)["takeover"]["typed_command"] == typed

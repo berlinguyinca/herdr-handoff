@@ -700,7 +700,9 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
         _run(["herdr", "pane", "run", pane, plan["run_command"]])
         _announce_pane(pane, label=label, harness=harness, handoff_id=handoff_id)
         tab_id = _pane_tab(pane) or (result.get("tab_id") or (result.get("root_pane") or {}).get("tab_id"))
+        # what was typed, so a rerun confirms against the same command even if its own flags differ
         store.record_takeover(handoff_id, {"phase": "launched", "source_pane": source_pane, "child_pane": pane,
+                                           "typed_command": plan["run_command"],
                                            "tab_id": tab_id if isinstance(tab_id, str) else None,
                                            "placement": placement, "reason": None,
                                            "close_options": close_options})
@@ -718,7 +720,7 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
         confirmed, evidence = True, {**(block.get("evidence") or {}), "source": "confirmed record"}
     else:
         verdict = confirm_successor(pane, harness=harness, handoff_id=handoff_id, timeout=confirm_timeout,
-                                    typed_command=plan["run_command"])
+                                    typed_command=block.get("typed_command") or plan["run_command"])
         confirmed, evidence = verdict["confirmed"], verdict["evidence"]
     if not confirmed:
         detail = (f"herdr saw agent={evidence.get('agent') or 'nothing'}"
