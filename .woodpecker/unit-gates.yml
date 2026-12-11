@@ -53,6 +53,8 @@ skip_clone: true
 # Same convention as herdr-engineering (#1079).
 labels:
   cluster: hive
+  cpus: "2"
+  mem: "2G"
 
 steps:
   - name: checkout
