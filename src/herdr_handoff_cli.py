@@ -16,11 +16,12 @@ import sys
 import time
 from pathlib import Path
 
-from herdr_handoff import (DIRECTIONS, MAX_TYPED_COMMAND, HandoffStore, TakeoverInProgress, __version__, pane_label,
+from herdr_handoff import (DIRECTIONS, MAX_SUCCESSOR_NOTE_BYTES, MAX_TYPED_COMMAND, HandoffStore, TakeoverInProgress, __version__, pane_label,
+                            typed_bytes,
                             build_handoff, build_launch_plan, build_memory_context, compact_prompt,
                             decide_takeover_close, live_pane_refusal, resolve_memory_refs, resume_prompt, running_subagents,
                             shared_store_root, short_prompt, source_worktree_state, takeover_prompt,
-                            unpushed_commits, worktree_close_refusal, validate_takeover, _handoff_root)
+                            unpushed_commits, worktree_close_refusal, validate_successor_note, validate_takeover, _handoff_root)
 
 
 def _run(argv, *, capture=True):
@@ -573,7 +574,8 @@ def takeover(package, *, store=None, root=None, **options):
 
 def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, keep_source=False,
               source_cwd=None, allow_dirty=False, allow_running_subagents=False, direction="down",
-              source_exit_text=None, source_exit_keys=(), source_exit_timeout=30.0, relaunch=False):
+              source_exit_text=None, source_exit_keys=(), source_exit_timeout=30.0, relaunch=False,
+              successor_note=None):
     """Start the successor in the source pane's own tab, wait for proof it is live, close the source pane.
 
     Every step is written down before it happens, so a repeat trigger (or a crash between steps) either
@@ -595,8 +597,11 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
     harness = target.get("harness")
     cwd = os.path.abspath(cwd or os.getcwd())
     handoff_file = str(store.root / "outbox" / f"{handoff_id}.json")
-    document = str(store.write_document(package))
+    if successor_note is not None:
+        validate_successor_note(successor_note)
     recorded = validate_takeover(package.get("takeover")) or {}
+    document = str(store.write_document(package, keep_source=keep_source,
+                                        source_pane=recorded.get("source_pane")))
     hint = parent_pane if isinstance(parent_pane, str) and _PANE_ID.fullmatch(parent_pane) else None
     unavailable = None
     if shutil.which("herdr") is None:
@@ -608,7 +613,11 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
             unavailable = f"no usable herdr server ({type(exc).__name__}); run the command in a terminal"
     if unavailable:
         plan = build_launch_plan(hint, harness, handoff_id, handoff_file, model_hint=target.get("model_hint"),
-                                 cwd=cwd, prompt=takeover_prompt(handoff_id, document, root=store.root))
+                                 cwd=cwd,
+                                 prompt=takeover_prompt(handoff_id, document, root=store.root,
+                                                        keep_source=keep_source,
+                                                        source_pane=recorded.get("source_pane") or hint,
+                                                        note=successor_note))
         return {"handoff_id": handoff_id, "target_harness": harness, "status": "manual_launch_required",
                 "reason": unavailable, "command": plan["run_command"], "cwd": cwd, "document": document,
                 "source_pane": recorded.get("source_pane") or hint, "pane_id": None, "tab_id": None,
@@ -648,9 +657,14 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
     # also on a rerun: the command typed the first time is rebuilt so its echo is never taken for proof
     plan = build_launch_plan(source_pane, harness, handoff_id, handoff_file,
                              model_hint=target.get("model_hint"), cwd=cwd,
-                             prompt=takeover_prompt(handoff_id, document),
-                             fallback_prompt=compact_prompt(handoff_id, confirm=True),
+                             prompt=takeover_prompt(handoff_id, document, keep_source=keep_source,
+                                                    source_pane=source_pane, note=successor_note),
+                             fallback_prompt=compact_prompt(handoff_id, confirm=True, keep_source=keep_source,
+                                                            source_pane=source_pane, note=successor_note),
                              harness_binary=_harness_binary(harness), direction=direction)
+    if successor_note is not None and typed_bytes(plan["run_command"]) > MAX_TYPED_COMMAND:
+        raise SystemExit(f"--successor-note leaves the typed command at {typed_bytes(plan['run_command'])} bytes even in "
+                         f"its shortest form, over the {MAX_TYPED_COMMAND} herdr can deliver; shorten the note")
     label = pane_label(cwd, (package.get("context") or {}).get("goal"), handoff_id)
     # how this run means to close the source, kept so a later `confirm` can finish the close it was too late for
     close_options = {"keep_source": bool(keep_source), "allow_dirty": bool(allow_dirty), "source_cwd": source_cwd,
@@ -687,7 +701,9 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
         _run(["herdr", "pane", "run", pane, plan["run_command"]])
         _announce_pane(pane, label=label, harness=harness, handoff_id=handoff_id)
         tab_id = _pane_tab(pane) or (result.get("tab_id") or (result.get("root_pane") or {}).get("tab_id"))
+        # what was typed, so a rerun confirms against the same command even if its own flags differ
         store.record_takeover(handoff_id, {"phase": "launched", "source_pane": source_pane, "child_pane": pane,
+                                           "typed_command": plan["run_command"],
                                            "tab_id": tab_id if isinstance(tab_id, str) else None,
                                            "placement": placement, "reason": None,
                                            "close_options": close_options})
@@ -705,7 +721,7 @@ def _takeover(package, *, parent_pane, cwd=None, store, confirm_timeout=25.0, ke
         confirmed, evidence = True, {**(block.get("evidence") or {}), "source": "confirmed record"}
     else:
         verdict = confirm_successor(pane, harness=harness, handoff_id=handoff_id, timeout=confirm_timeout,
-                                    typed_command=plan["run_command"])
+                                    typed_command=block.get("typed_command") or plan["run_command"])
         confirmed, evidence = verdict["confirmed"], verdict["evidence"]
     if not confirmed:
         detail = (f"herdr saw agent={evidence.get('agent') or 'nothing'}"
@@ -1038,6 +1054,10 @@ def main(argv=None):
                                  help="seconds to wait for herdr to observe the successor before refusing to close")
     takeover_parser.add_argument("--keep-source", action="store_true",
                                  help="start and confirm the successor but leave the source pane running")
+    takeover_parser.add_argument("--successor-note", default=None, metavar="TEXT",
+                                 help=f"one line (max {MAX_SUCCESSOR_NOTE_BYTES} UTF-8 bytes, no control "
+                                      "characters) appended verbatim, after one space, to the successor's first "
+                                      "prompt, e.g. how to reach the source pane that --keep-source leaves open")
     takeover_parser.add_argument("--direction", choices=sorted(DIRECTIONS), default="down",
                                  help="where the successor pane goes relative to the source (default: down)")
     takeover_parser.add_argument("--source-cwd", default=None,
@@ -1178,6 +1198,11 @@ def main(argv=None):
     elif args.command == "takeover":
         if args.source_exit_text is not None and len(args.source_exit_text.encode()) > MAX_TYPED_COMMAND:
             parser.error(f"--source-exit-text is over {MAX_TYPED_COMMAND} bytes, which herdr cannot type reliably")
+        if args.successor_note is not None:
+            try:
+                validate_successor_note(args.successor_note)
+            except ValueError as exc:
+                raise SystemExit(str(exc)) from None
         package = store.get(args.handoff_id)
         if package.get("state") != "queued" and not validate_takeover(package.get("takeover")):
             raise SystemExit(f"handoff must be queued before takeover (state={package.get('state')})")
@@ -1191,7 +1216,8 @@ def main(argv=None):
                            source_cwd=args.source_cwd, allow_dirty=args.allow_dirty_source,
                            allow_running_subagents=args.allow_running_subagents, direction=args.direction,
                            source_exit_text=args.source_exit_text, source_exit_keys=args.source_exit_key,
-                           source_exit_timeout=args.source_exit_timeout, relaunch=args.relaunch)
+                           source_exit_timeout=args.source_exit_timeout, relaunch=args.relaunch,
+                           successor_note=args.successor_note)
         except ValueError as exc:
             raise SystemExit(str(exc)) from None      # e.g. no target harness named: say it, no traceback
         if out["status"] in ("confirmed", "source_closed"):

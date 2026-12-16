@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.1 - 2026-12-09
+
+### Fixed
+- `takeover --keep-source` no longer tells the successor that takeover or `herdr-handoff confirm` closes the pane it
+  replaced. Its first prompt (full and compact form) and the document's confirm section now say `The pane you
+  replaced (<source pane id>) stays open; do not close it yourself.` Without `--keep-source` the text is unchanged.
+
+### Added
+- `takeover --successor-note TEXT` appends TEXT verbatim, after one space, to the successor's first prompt (full and
+  compact form). One line, at most 600 UTF-8 bytes, no control characters, otherwise the command exits with a message.
+  The note counts toward the typed-command limit: if even the compact prompt does not fit, `takeover` exits before
+  launching anything.
+- The takeover record keeps the command typed into the successor pane (`takeover.typed_command`). A rerun confirms
+  against it, so a rerun with other flags (no `--keep-source`, no note) never takes the echo of the first command
+  for the successor speaking.
+
 ## 0.6.0 - 2026-11-21
 
 ### Added
