@@ -112,7 +112,7 @@ def _clean_report(report):
 
 def build_handoff(*, goal, completed=None, remaining=None, decisions=None, risks=None,
                   validation=None, provenance=None, artifacts=None, source_harness=None,
-                  target_harness=None, model_hint=None, session_id=None, mission_id=None,
+                  target_harness=None, model_hint=None, session_id=None,
                   room_id=None, source_agent_id=None, target_agent_id=None, handoff_id=None,
                   memory_context=None, workspace=None, pull_requests=None, files=None,
                   next_commands=None, constraints=None, resume_point=None, unverified=None,
@@ -161,7 +161,7 @@ def build_handoff(*, goal, completed=None, remaining=None, decisions=None, risks
                     "model_hint": model_hint},
         "context": context,
         "provenance": provenance or {},
-        "session_id": session_id, "mission_id": mission_id, "room_id": room_id,
+        "session_id": session_id, "room_id": room_id,
         "artifacts": artifacts or [],
         "history": [],
     }
