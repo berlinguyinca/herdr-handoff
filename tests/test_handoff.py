@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from herdr_handoff import HandoffStore, build_handoff, build_launch_plan, resume_prompt
 
 
@@ -74,3 +76,14 @@ def test_launch_plan_splits_current_pane_and_starts_target_interactively():
     assert "--model sonnet" in plan["run_command"]
     assert "/tmp/handoff.json" in plan["run_command"]
     assert plan["metadata"]["handoff_id"].startswith("handoff_")
+
+
+def test_a_new_handoff_has_no_mission_and_an_old_one_that_names_it_still_loads(tmp_path, capsys):
+    from herdr_handoff_cli import main
+    assert "mission_id" not in build_handoff(goal="g")
+    with pytest.raises(SystemExit):
+        main(["--root", str(tmp_path), "create", "--goal", "g", "--mission-id", "m"])
+    assert "--mission-id" in capsys.readouterr().err
+    store = HandoffStore(tmp_path)
+    old = store.enqueue({**build_handoff(goal="old"), "mission_id": "m-1"})
+    assert store.get(old["handoff_id"])["context"]["goal"] == "old"

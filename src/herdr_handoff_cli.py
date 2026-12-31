@@ -968,7 +968,6 @@ def main(argv=None):
     create.add_argument("--source-pane", default=os.environ.get("HERDR_PANE_ID"),
                         help="pane the handoff is made from (default: $HERDR_PANE_ID)")
     create.add_argument("--source-session", help="harness session id of the source")
-    create.add_argument("--mission-id")
     create.add_argument("--room-id")
     create.add_argument("--remaining", action="append", default=[])
     create.add_argument("--completed", action="append", default=[])
@@ -1127,7 +1126,7 @@ def main(argv=None):
         try:
             package = build_handoff(goal=args.goal, artifacts=artifacts, source_harness=args.source_harness,
                                     target_harness=args.target_harness, model_hint=args.model,
-                                    session_id=args.session_id, mission_id=args.mission_id,
+                                    session_id=args.session_id,
                                     room_id=args.room_id, memory_context=build_memory_context(refs),
                                     provenance={"fallback": True} if args.fallback else None,
                                     workspace=workspace, report=report,

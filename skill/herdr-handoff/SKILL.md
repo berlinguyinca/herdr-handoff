@@ -16,7 +16,7 @@ successor.
 
 - Handoffs are private by default.
 - Capture structured context: goal, completed work, remaining work, decisions,
-  risks, validation, repository state, session/mission IDs, and artifact IDs.
+  risks, validation, repository state, session IDs, and artifact IDs.
 - Never include credentials, tokens, hidden reasoning, private prompts, or raw
   unrelated transcripts.
 - Reference HerdR artifacts by immutable artifact/version ID; do not copy RustFS
